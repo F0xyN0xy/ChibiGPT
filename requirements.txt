@@ -1,0 +1,5 @@
+torch>=2.6
+numpy>=2.0
+tokenizers>=0.21,<1.0
+tqdm>=4.66
+pytest>=8.0

@@ -1,0 +1,27 @@
+from pathlib import Path
+
+from src.dataset import TokenBatchDataset, prepare_corpus
+from src.tokenizer import train_tokenizer
+
+
+def test_prepare_corpus_and_sample_batches(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus.txt"
+    corpus.write_text(
+        "English text is useful for training a tiny language model.\n" * 300,
+        encoding="utf-8",
+    )
+    tokenizer = train_tokenizer([corpus], tmp_path / "tokenizer.json", vocab_size=300)
+    output = tmp_path / "processed"
+    metadata = prepare_corpus(
+        [corpus], tokenizer, output, validation_fraction=0.1
+    )
+    train_tokens = metadata["train_tokens"]
+    val_tokens = metadata["val_tokens"]
+    assert isinstance(train_tokens, int)
+    assert isinstance(val_tokens, int)
+    assert train_tokens > val_tokens
+    dataset = TokenBatchDataset(output / "train.bin", block_size=8)
+    x, y = dataset.get_batch(batch_size=3)
+    assert x.shape == (3, 8)
+    assert y.shape == (3, 8)
+    assert (x[:, 1:] == y[:, :-1]).all()

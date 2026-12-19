@@ -63,6 +63,23 @@ See [DATA_LICENSES.md](DATA_LICENSES.md) for the project's data policy and sourc
 This is project documentation, not legal advice. When uncertain, do not add the text until
 its reuse status has been checked.
 
+### Importing modern English from Common Voice
+
+ChibiGPT includes an importer for Mozilla's text-only Common Voice Text Language
+Identification dataset (CC0-1.0). Download the dataset from the
+[Mozilla Data Collective dataset page](https://mozilladatacollective.com/datasets/cmj8ddapc02c8mb07l6wyr882),
+extract `mcv_text_lid.tsv`, then run:
+
+```powershell
+python -m src.import_common_voice --input "C:/path/to/mcv_text_lid.tsv"
+```
+
+The importer keeps rows with `lang=en`, writes
+`data/raw/Common Voice English.txt`, and records source/license/count metadata in a
+sidecar JSON file. It does not download the dataset automatically. Inspect the resulting
+English text before training; this dataset was designed for language identification and
+contains a mixture of short scripted sentences and spontaneous transcriptions.
+
 Prepare the corpus and train the BPE tokenizer using only the training portions:
 
 ```powershell
@@ -91,16 +108,39 @@ linear learning-rate warmup, cosine decay, gradient accumulation, gradient
 clipping, and periodic train/validation loss estimates.
 
 Checkpoints are written to `checkpoints/latest.pt` and `checkpoints/best.pt`.
-To continue from the latest checkpoint, increase the step limit and run:
+To resume an interrupted run, use the same `--max-steps` value and the same
+output directory:
 
 ```powershell
-python -m src.train --max-steps 500 --resume
+python -m src.train --max-steps 500 --eval-interval 100 --eval-batches 20 --out-dir checkpoints-500 --resume
 ```
 
 The step limit is the total target step, not an additional number of steps.
+**Do not increase `--max-steps` when resuming yet:** the current learning-rate
+schedule is tied to the original target and does not safely extend itself.
+For a longer experiment, start a fresh run in a separate output directory.
 Use `--device cpu` or `--precision fp32` to override automatic selection.
 Generated samples are printed at each evaluation; use `--sample-tokens 0` to
 disable sample generation.
+
+### Evaluation
+
+Evaluate a saved checkpoint independently of the training loop:
+
+```powershell
+python -m src.evaluate --checkpoint checkpoints-500/best.pt --eval-batches 100
+```
+
+The evaluator reports sampled train and validation loss plus perplexity, and
+generates a sample from the checkpoint. The example selects the best checkpoint
+from the 500-step experiment. The default checkpoint path is `checkpoints/best.pt`.
+Use `--checkpoint` to select another checkpoint,
+`--batch-size` to change the evaluation batch size, or
+`--sample-tokens 0` to disable generation.
+
+Loss and perplexity are estimated from randomly sampled batches, not a
+full deterministic pass over every token. Use the same evaluation settings
+when comparing checkpoints.
 
 The default training configuration is intentionally longer than the initial
 smoke test. The current corpus is small relative to the model, so monitor
@@ -129,9 +169,10 @@ Please read [SECURITY.md](SECURITY.md) before reporting a vulnerability and
 - Tied token embedding and language-model output weights
 - BPE tokenizer training and loading
 - Per-source corpus splitting, tokenization, and next-token batch sampling
+- Common Voice TSV importer with English filtering and local provenance metadata
 - GPU diagnostics
 - Training loop with mixed precision, AdamW, evaluation, sampling, and resumable checkpoints
-- Unit tests for model, tokenizer, dataset, corpus splitting, and training utilities
+- Unit tests for model, tokenizer, dataset, corpus splitting, Common Voice import, evaluation, and training utilities
 
 ## Commands
 
@@ -156,5 +197,6 @@ python -m src.check_gpu
 1. Verify CUDA and the GPU.
 2. Prepare a clean, documented English corpus and train the tokenizer.
 3. Implement a stable training loop with mixed precision and checkpoints.
-4. Evaluate validation loss and generated text.
-5. Build instruction examples and perform a separate instruction-tuning stage.
+4. Evaluate checkpoints with held-out loss, perplexity, and generated samples.
+5. Expand and audit the corpus, then improve tokenizer coverage.
+6. Build instruction examples and perform a separate instruction-tuning stage.

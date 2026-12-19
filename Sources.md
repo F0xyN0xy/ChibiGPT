@@ -58,3 +58,77 @@ For each future addition, record:
 - Translator, editor, illustrator, and other contributors.
 - Access date, local filename, and cleaning or modification notes.
 - Required attribution and ShareAlike notices.
+
+## Candidate modern-English sources (reviewed 2026-12-19)
+
+These are source families evaluated for a modern-English supplement. They are not yet
+included in the local corpus. Check the exact dataset release, item-level notices, and
+attribution requirements before downloading or preprocessing.
+
+### Priority candidates
+
+1. **Mozilla Common Voice Text Language Identification dataset** — This is the
+   preferred Common Voice option for ChibiGPT because it is a text-only TSV export, not the
+   88.67 GB speech archive. The listed release is 950.41 MB and contains 19 million sentences
+   across more than 300 languages, with a `lang` column that allows English-only filtering.
+   It contains validated sentence text from Common Voice scripted (v23) and spontaneous (v1)
+   projects, including short scripted sentences and full spontaneous transcriptions. Its listed
+   license is CC0-1.0. The dataset was created for text-based language identification, so inspect
+   the English subset for quality and repetition before training. The repository importer
+   `src.import_common_voice` extracts rows where `lang=en` and writes a local provenance file.
+   - Dataset page and download: [Mozilla Common Voice Text Language Identification dataset](https://mozilladatacollective.com/datasets/cmj8ddapc02c8mb07l6wyr882)
+   - General Common Voice data rights: [Common Voice data rights](https://common-voice.github.io/common-voice-docs/en/datasets/data-rights/)
+   - Sentence guidelines: [Sentence collection guidelines](https://common-voice.github.io/common-voice-docs/en/contribute/guidelines/sentences/)
+   - The separate English Scripted Speech 28.0 archive is 88.67 GB; do not download it for this text-only workflow unless there is a specific need.
+
+2. **European Commission / EU-owned English web content and publications** — The Commission's
+   general legal notice says EU-owned website content is CC BY 4.0 unless a page or item states
+   otherwise. This can provide contemporary explanatory, administrative, policy, and public
+   information prose. Exclude third-party quotations, images, and separately credited works;
+   retain title, author or institution, source URL, license, and change notices.
+   - Legal notice: [European Commission legal notice](https://digital-strategy.ec.europa.eu/en/pages/legal-notice)
+   - Publications Office copyright notice: [Publications Office copyright notice](https://op.europa.eu/en/web/about-us/legal-notices/publications-office-of-the-european-union-copyright)
+
+3. **UK public-sector text explicitly marked Open Government Licence (OGL) v3.0** — OGL permits
+   copying, adaptation, and commercial or non-commercial reuse when its conditions are met.
+   This can add contemporary public-facing and explanatory English. Only use pages/documents
+   that actually identify OGL coverage; do not assume every public-sector page is covered.
+   Preserve the provider's attribution statement and link to the licence.
+   - OGL v3.0: [Open Government Licence 3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
+   - Attribution guidance: [OGL attribution guidance](https://www.nationalarchives.gov.uk/information-management/re-using-public-sector-information/uk-government-licensing-framework/open-government-licence/copyright-notices-attribution-statements/)
+
+### Optional, with additional licensing review
+
+1. **English Wikipedia / Wikimedia text exports** — Current text is useful for broad modern
+   vocabulary and factual explanatory prose. Wikimedia text generally carries CC BY-SA 4.0
+   and/or GFDL obligations, with exceptions and imported material requiring attention.
+   Preserve article/revision attribution and license notices. Because ShareAlike can affect
+   redistribution of adapted material, keep this separate until the project's dataset and
+   model-artifact licensing approach is reviewed.
+   - Data exports: [Wikimedia data dumps](https://meta.wikimedia.org/wiki/Data_dumps)
+   - Terms of Use: [Wikimedia Terms of Use](https://foundation.wikimedia.org/wiki/Terms_of_Use)
+   - CC BY-SA 4.0: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+### Not a default choice
+
+1. **OpenStax textbooks** — These are contemporary and educational, but OpenStax's current
+   licensing guidance describes its textbook library as CC BY-NC-SA 4.0. That is more
+   restrictive than CC BY or CC0 and includes a non-commercial condition and ShareAlike.
+   Some individual older titles may display different notices, so verify each book's own
+   license. Do not add OpenStax content to a general-purpose corpus until the project's
+   intended use and model distribution plan are compatible with the exact terms.
+   - Licensing guidance: [OpenStax licensing information](https://help.openstax.org/s/article/Licensing-information-of-OpenStax-textbooks)
+   - Textbook library: [OpenStax textbook library](https://openstax.org/subjects)
+
+### Collection guidance
+
+For the next corpus version, prioritize CC0 and CC BY 4.0 items with clear item-level
+permissions. Use filtered Common Voice English as a short-sentence supplement, and use
+contemporary institutional material for longer paragraphs. Keep CC BY-SA and CC BY-NC-SA
+sources in separate buckets until their implications have been assessed. Do not scrape
+copyrighted news articles, blogs, forums, or general websites merely because they are publicly
+readable.
+
+The licensing of trained weights is not automatically settled by the license of the source
+texts. The effect of training on model artifacts is a separate legal question; do not label
+the resulting weights MIT, CC0, or otherwise freely reusable solely based on this source list.

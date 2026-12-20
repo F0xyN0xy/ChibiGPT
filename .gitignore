@@ -8,6 +8,8 @@ venv/
 # Raw source texts and downloaded datasets stay local; see Sources.md for provenance.
 data/raw/*
 !data/raw/.gitkeep
+# Source-separated corpus experiments and their manifests stay local.
+data/experiments/
 # Reproducible processed token data is generated locally and stays out of Git.
 data/processed/*
 !data/processed/.gitkeep
@@ -26,3 +28,6 @@ tokenizer/*
 .env.*
 !.env.example
 .DS_Store
+
+# Local hardware benchmark reports.
+/benchmark-results/

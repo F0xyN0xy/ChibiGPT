@@ -2,7 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from src.prepare_data import split_files, split_text_at_boundary
+from src.prepare_data import (
+    attach_source_metadata,
+    select_input_files,
+    split_files,
+    split_text_at_boundary,
+)
 
 
 def test_split_text_prefers_paragraph_boundary() -> None:
@@ -34,3 +39,33 @@ def test_split_rejects_invalid_fraction() -> None:
 def test_split_rejects_tiny_or_empty_text() -> None:
     with pytest.raises(ValueError):
         split_text_at_boundary("", 0.1)
+
+
+def test_select_input_files_uses_explicit_allowlist(tmp_path: Path) -> None:
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    (tmp_path / "large-unreviewed.txt").write_text("exclude", encoding="utf-8")
+
+    assert select_input_files(tmp_path, ["second.txt"]) == [second]
+
+
+def test_select_input_files_rejects_missing_or_unsafe_names(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        select_input_files(tmp_path, ["missing.txt"])
+    with pytest.raises(ValueError):
+        select_input_files(tmp_path, ["../outside.txt"])
+
+
+def test_attach_source_metadata_records_exact_inputs() -> None:
+    metadata = {"train_tokens": 100, "val_tokens": 10, "vocab_size": 4096}
+    files = [Path("data/raw/example.txt")]
+    sources = {"reviewed-source": "data/experiments/source.txt"}
+
+    enriched = attach_source_metadata(metadata, files, sources, 0.02)
+
+    assert enriched["source_files"] == ["data/raw/example.txt"]
+    assert enriched["common_voice_source_files"] == sources
+    assert enriched["validation_fraction"] == 0.02
+    assert metadata == {"train_tokens": 100, "val_tokens": 10, "vocab_size": 4096}

@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import random
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -221,6 +222,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--gradient-accumulation-steps", type=int, default=None)
+    parser.add_argument(
+        "--preload-data", dest="preload_data", action="store_true", default=None,
+        help="Preload token arrays onto the selected device for faster batch sampling",
+    )
+    parser.add_argument(
+        "--no-preload-data", dest="preload_data", action="store_false", default=None,
+        help="Keep token arrays in memory-mapped files and transfer each batch",
+    )
     parser.add_argument("--eval-interval", type=int, default=None)
     parser.add_argument("--eval-batches", type=int, default=None)
     parser.add_argument("--learning-rate", type=float, default=None)
@@ -296,8 +305,15 @@ def main() -> None:
     if tokenizer.get_vocab_size() != model_config.vocab_size:
         raise ValueError("Tokenizer vocabulary does not match model configuration")
 
-    train_data = TokenBatchDataset(train_path, model_config.block_size, device)
-    val_data = TokenBatchDataset(val_path, model_config.block_size, device)
+    preload_data = (
+        args.preload_data if args.preload_data is not None else device.type == "cuda"
+    )
+    train_data = TokenBatchDataset(
+        train_path, model_config.block_size, device, preload_to_device=preload_data
+    )
+    val_data = TokenBatchDataset(
+        val_path, model_config.block_size, device, preload_to_device=preload_data
+    )
     model = ChibiGPT(model_config).to(device)
     optimizer = make_optimizer(model, train_config, device)
     scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and precision == "fp16")
@@ -307,6 +323,7 @@ def main() -> None:
         print(f"GPU: {torch.cuda.get_device_name(device)}")
         print(f"VRAM: {torch.cuda.get_device_properties(device).total_memory / 1024**3:.1f} GiB")
     print(f"Precision: {precision}")
+    print(f"Dataset preloaded to device: {preload_data}")
     print(f"Parameters: {model.parameter_count():,}")
     print(f"Training tokens: {metadata['train_tokens']:,}")
     print(f"Validation tokens: {metadata['val_tokens']:,}")
@@ -342,8 +359,12 @@ def main() -> None:
     )
 
     model.train()
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     progress = trange(start_step + 1, train_config.max_steps + 1, desc="Training")
     last_completed_step = start_step
+    interval_start = time.perf_counter()
+    interval_start_step = start_step
     try:
         for step in progress:
             current_lr = learning_rate_at_step(step - 1, train_config)
@@ -371,6 +392,14 @@ def main() -> None:
             progress.set_postfix(loss=f"{mean_loss:.4f}", lr=f"{current_lr:.2e}")
 
             if step % train_config.eval_interval == 0 or step == train_config.max_steps:
+                interval_seconds = max(time.perf_counter() - interval_start, 1e-9)
+                interval_tokens = (
+                    (step - interval_start_step)
+                    * train_config.batch_size
+                    * train_config.gradient_accumulation_steps
+                    * model_config.block_size
+                )
+                tokens_per_second = interval_tokens / interval_seconds
                 metrics = estimate_loss(
                     model, train_data, val_data, train_config, device, precision
                 )
@@ -378,6 +407,14 @@ def main() -> None:
                     f"\nStep {step:,}: train loss {metrics['train']:.4f}, "
                     f"val loss {metrics['val']:.4f}, lr {current_lr:.2e}"
                 )
+                print(f"Training throughput: {tokens_per_second:,.0f} tokens/sec")
+                if device.type == "cuda":
+                    peak_allocated = torch.cuda.max_memory_allocated(device) / 1024**3
+                    peak_reserved = torch.cuda.max_memory_reserved(device) / 1024**3
+                    print(
+                        f"Peak VRAM: {peak_allocated:.2f} GiB allocated / "
+                        f"{peak_reserved:.2f} GiB reserved"
+                    )
                 if metrics["val"] < best_val_loss:
                     best_val_loss = metrics["val"]
                     save_checkpoint(
@@ -402,6 +439,8 @@ def main() -> None:
                     model_config, train_config, precision,
                 )
                 model.train()
+                interval_start = time.perf_counter()
+                interval_start_step = step
     except KeyboardInterrupt:
         print("\nTraining interrupted; saving the latest completed step.")
         save_checkpoint(

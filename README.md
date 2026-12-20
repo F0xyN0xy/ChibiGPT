@@ -74,17 +74,63 @@ extract `mcv_text_lid.tsv`, then run:
 python -m src.import_common_voice --input "C:/path/to/mcv_text_lid.tsv"
 ```
 
+You can also preserve the TSV's exact `source` labels instead of flattening them:
+
+```powershell
+python -m src.import_common_voice --input "C:/path/to/mcv_text_lid.tsv" --split-by-source
+```
+
+This writes one UTF-8 text file per source label under
+`data/experiments/common_voice_by_source`, plus a `manifest.json` containing the
+exact labels, filenames, sentence counts, dataset provenance, and recorded dataset
+license. Existing source-separated files in that output directory are overwritten
+when the same labels are imported again; use a clean directory if you want to retain
+an earlier snapshot.
+
+For the first curated pass, use an explicit allowlist of the three book files whose
+cleaning was already recorded in `Sources.md`:
+
+```powershell
+python -m src.prepare_data --input-dir data/raw --include-input-file "Alice's Adventures in Wonderland.txt" --include-input-file "The Adventures of Sherlock Holmes.txt" --include-input-file "The Wonderful Wizard of Oz.txt" --vocab-size 4096 --output-dir data/experiments/processed-literary --tokenizer tokenizer/literary-tokenizer.json
+```
+
+This creates a small literary-only baseline, not a modern conversational corpus.
+The other four book files still need their cleaning reviewed. All seven exact
+Project Gutenberg edition notices also need to be checked before redistributing
+the source texts or model artifacts. The allowlist only controls which local files
+are selected; it does not certify their legal status.
+
+The source-separated Common Voice files should remain excluded for now. In the
+current English import, the source analysis found that about 91.6% of rows were
+labelled `wiki`; source labels such as `sentence-collector` are provenance hints,
+not evidence that the underlying works are cleared for reuse. Do not add a
+Common Voice label until its upstream sources and applicable rights have been
+reviewed. After review, add exact labels using repeatable
+`--include-common-voice-source` arguments alongside the local file allowlist.
+
+The explicit file allowlist also prevents the flattened
+`Common Voice English.txt` file from being included accidentally. Without
+`--include-input-file`, the legacy default still includes every `.txt` file
+under `data/raw`; the preparation command prints a warning when it detects the
+flattened Common Voice file.
+
 The importer keeps rows with `lang=en`, writes
 `data/raw/Common Voice English.txt`, and records source/license/count metadata in a
 sidecar JSON file. It does not download the dataset automatically. Inspect the resulting
 English text before training; this dataset was designed for language identification and
-contains a mixture of short scripted sentences and spontaneous transcriptions.
+currently contains only scripted English rows according to the source analysis.
 
-Prepare the corpus and train the BPE tokenizer using only the training portions:
+For a deliberately broad experiment, you can still process every raw text file:
 
 ```powershell
 python -m src.prepare_data --input-dir data/raw --vocab-size 4096
 ```
+
+This legacy all-files mode includes every `.txt` file in `data/raw`, including
+the flattened Common Voice import if it is present. It prints a warning in that
+case. Prefer the explicit `--include-input-file` allowlist above for curated
+experiments; do not use all-files mode unless you have reviewed every included
+source and intentionally want its weighting.
 
 The splitter holds out a tail segment from **each source file independently**, preferring
 paragraph boundaries. This makes validation represent all source books rather than only the
@@ -93,6 +139,62 @@ portions.
 
 This creates `tokenizer/tokenizer.json` and
 `data/processed/{train.bin,val.bin,metadata.json}`.
+
+## Model configurations
+
+The repository keeps multiple model sizes as separate JSON configurations:
+
+- `configs/small.json`: the original 12.3M-parameter baseline.
+- `configs/medium.json`: 8 layers, 8 attention heads, 512 embedding dimensions,
+  and a 512-token context window (about 27.6M parameters with the current
+  tied-embedding architecture).
+
+Both configurations use the same 4,096-token vocabulary. The medium model can
+therefore use the existing processed dataset and tokenizer **provided they are
+still the matching 4,096-token pair**. It does not need to retrain the tokenizer.
+Its weights and checkpoints are not compatible with the small model, so always
+use a separate output directory and start it from random initialization.
+
+The project includes an automated hardware benchmark. It tests micro-batch sizes
+with a fixed effective batch size, measures training throughput and peak VRAM,
+caps the PyTorch CUDA allocator at 90% of device memory, skips out-of-memory
+candidates, and recommends the fastest candidate within that budget. It does not
+tune learning rate, model size, or data quality, and its short-run result is a
+starting point rather than a guarantee.
+
+Run it from PowerShell:
+
+```powershell
+.\scripts\benchmark.ps1
+```
+
+Choose a model configuration explicitly when needed:
+
+```powershell
+.\scripts\benchmark.ps1 -ModelConfig "configs/medium.json"
+```
+
+The default tests micro-batches 1, 2, 4, 8, 16, 32, and 64 (where they divide the
+effective batch size of 64), with 3 warmup steps and 10 measured steps per
+candidate. Results are saved to `benchmark-results/latest.json`, which is
+ignored by Git. Adjust `-EffectiveBatchSize`, `-WarmupSteps`, and
+`-BenchmarkSteps` for different experiments. If a candidate runs out of
+memory, it is skipped; the script does not change your training configuration
+or touch checkpoints.
+
+The earlier RTX 5060 Laptop GPU measurements found micro-batch 16 with
+accumulation 4 fastest for the small model. Re-run the benchmark for each model
+configuration and hardware setup.
+
+Example medium-model smoke test:
+
+```powershell
+python -m src.train --model-config configs/medium.json --batch-size 16 --gradient-accumulation-steps 4 --max-steps 100 --eval-interval 50 --eval-batches 10 --sample-tokens 0 --out-dir checkpoints-medium-smoke
+```
+
+If CUDA runs out of memory, retry with batch size 8 and accumulation 8, keeping
+the effective batch size at 64. Do not resume a small-model checkpoint into the
+medium model.
 
 ## Training
 
@@ -103,9 +205,18 @@ python -m src.train --max-steps 50 --eval-interval 25 --eval-batches 10
 ```
 
 The training script automatically selects CUDA when available and chooses BF16
-when the GPU supports it, otherwise FP16. CPU runs use FP32. It uses AdamW,
-linear learning-rate warmup, cosine decay, gradient accumulation, gradient
-clipping, and periodic train/validation loss estimates.
+when the GPU supports it, otherwise FP16. CPU runs use FP32. On CUDA, the token
+arrays are preloaded onto the GPU by default so random batches do not require a
+NumPy/memory-map read and a host-to-device copy every microstep. Use
+`--no-preload-data` to disable this if device memory is constrained, or
+`--preload-data` to force it on another device. The script reports training
+tokens/second and peak CUDA memory at evaluation intervals.
+
+It uses AdamW (fused on CUDA), linear learning-rate warmup, cosine decay,
+gradient accumulation, gradient clipping, and periodic train/validation loss
+estimates. Increase the micro-batch size only after checking peak VRAM; a larger
+micro-batch can improve GPU utilization, while gradient accumulation controls
+the effective batch size.
 
 Checkpoints are written to `checkpoints/latest.pt` and `checkpoints/best.pt`.
 To resume an interrupted run, use the same `--max-steps` value and the same
@@ -168,9 +279,9 @@ Please read [SECURITY.md](SECURITY.md) before reporting a vulnerability and
 - PyTorch scaled-dot-product attention
 - Tied token embedding and language-model output weights
 - BPE tokenizer training and loading
-- Per-source corpus splitting, tokenization, and next-token batch sampling
+- Explicit source-file allowlists, per-source corpus splitting, tokenization, and next-token batch sampling
 - Common Voice TSV importer with English filtering and local provenance metadata
-- GPU diagnostics
+- GPU diagnostics and automated micro-batch/VRAM benchmark
 - Training loop with mixed precision, AdamW, evaluation, sampling, and resumable checkpoints
 - Unit tests for model, tokenizer, dataset, corpus splitting, Common Voice import, evaluation, and training utilities
 

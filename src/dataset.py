@@ -72,6 +72,7 @@ class TokenBatchDataset:
         file_path: str | Path,
         block_size: int,
         device: str | torch.device = "cpu",
+        preload_to_device: bool | None = None,
     ) -> None:
         self.path = Path(file_path)
         self.block_size = block_size
@@ -90,9 +91,31 @@ class TokenBatchDataset:
         if len(self.tokens) <= block_size:
             raise ValueError("Token file must contain more tokens than block_size")
 
+        if preload_to_device is None:
+            preload_to_device = self.device.type == "cuda"
+        self.device_tokens: torch.Tensor | None = None
+        if preload_to_device:
+            # int32 halves the storage needed by int64; batches are converted
+            # to long only after gathering the selected token windows.
+            host_tokens = np.asarray(self.tokens, dtype=np.int32)
+            self.device_tokens = torch.from_numpy(host_tokens).to(self.device)
+
     def get_batch(self, batch_size: int) -> tuple[torch.Tensor, torch.Tensor]:
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
+
+        if self.device_tokens is not None:
+            starts = torch.randint(
+                len(self.device_tokens) - self.block_size,
+                (batch_size,),
+                device=self.device,
+            )
+            offsets = torch.arange(self.block_size, device=self.device)
+            positions = starts[:, None] + offsets[None, :]
+            x = self.device_tokens[positions].long()
+            y = self.device_tokens[positions + 1].long()
+            return x, y
+
         starts = torch.randint(
             len(self.tokens) - self.block_size, (batch_size,)
         ).tolist()
